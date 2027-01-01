@@ -7,12 +7,14 @@
 
 ・設定は 3D Pose Editor と同じ <output>/vrm_pose_editor/api_settings.json を読み書きする(一度の設定で両方から使える)
 ・Lemonade(OpenAI 互換 /api/v1/audio/speech、Kokoro)/ VOICEVOX(/audio_query → /synthesis)
-・接続先はこの PC(ループバック)だけに限る(SSRF 対策)。上流の応答本文は利用者へ返さずログに残す
+・接続先は「この PC(ループバック)の決まったポート」だけ。要求や api_settings.json からは変えられない(SSRF 対策)。
+  ポートを変えるときは、このカスタムノードのフォルダに tts_endpoints.json を手で置く: {"lemonade_port": 13305, "voicevox_port": 50021}
+・エンジンへ接続するルートと設定の保存は、ComfyUI を動かしている PC で開いた画面からだけ使える(request_guard.py)
+・上流の応答本文は利用者へ返さずログに残す
 """
 
 import asyncio
 import http.client
-import ipaddress
 import json
 import logging
 import re
@@ -21,15 +23,21 @@ from datetime import datetime
 
 from aiohttp import web
 
-from .config import ASSETS_DIR, POSE_EDITOR_OUT
+from .config import ASSETS_DIR, POSE_EDITOR_OUT, ROOT_DIR
+from .request_guard import local_only
 
 log = logging.getLogger("VRMPoseStudio.tts")
 
 MAX_TEXT_LEN = 2000
 MAX_SETTING_LEN = 200
-DEFAULT_LEMONADE = {"base_url": "http://127.0.0.1:13305", "model": "kokoro-v1", "voice": "jf_alpha"}
-DEFAULT_VOICEVOX = {"base_url": "http://127.0.0.1:50021", "speaker": "3"}
+DEFAULT_LEMONADE = {"model": "kokoro-v1", "voice": "jf_alpha"}
+DEFAULT_VOICEVOX = {"speaker": "3"}
 ENGINES = ("lemonade", "voicevox")
+
+# エンジンの接続先。ホストはループバック固定で、変えられるのはポートだけ
+LOOPBACK_HOSTS = ("127.0.0.1", "::1")
+DEFAULT_PORTS = {"lemonade": 13305, "voicevox": 50021}
+ENDPOINTS_FILE = ROOT_DIR / "tts_endpoints.json"
 
 
 def _settings_path():
@@ -41,9 +49,6 @@ def _settings_path():
 # コードを i18n の辞書(ttsErr_<code>)で訳す。辞書に無いコードは英語のメッセージをそのまま出す
 ERRORS = {
     "invalid_json": "Invalid JSON",
-    "bad_scheme": "base_url must start with http:// or https://",
-    "bad_url_parts": "base_url cannot contain user info, a query or a fragment",
-    "not_local": "Only this PC (localhost / 127.0.0.1 / ::1) can be used as the endpoint",
     "bad_settings": "Invalid settings",
     "bad_engine": "Invalid engine",
     "bad_engine_settings": "Invalid {name} settings",
@@ -61,22 +66,29 @@ def _error_body(code, **params):
     return {"error": ERRORS[code].format(**params), "code": code, "params": params}
 
 
-def _base_url_error(url: str):
-    """接続先 URL の検証。問題なければ None、あればエラーコードを返す"""
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme not in ("http", "https"):
-        return "bad_scheme"
-    if parts.username or parts.password or parts.query or parts.fragment:
-        return "bad_url_parts"
-    host = parts.hostname or ""
-    if host.lower() == "localhost":
-        return None
+def _load_ports() -> dict:
+    """接続先のポート。ComfyUI を動かす人が手で置いた tts_endpoints.json だけで変えられる。
+    このファイルを書き換えるルートは作らないこと(要求から接続先を変えられてしまう)"""
+    ports = dict(DEFAULT_PORTS)
     try:
-        if ipaddress.ip_address(host).is_loopback:
-            return None
-    except ValueError:
-        pass
-    return "not_local"
+        data = json.loads(ENDPOINTS_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ports
+    except (OSError, ValueError):
+        log.warning("tts_endpoints.json could not be read; using the default ports")
+        return ports
+    for engine in ENGINES:
+        value = data.get(f"{engine}_port") if isinstance(data, dict) else None
+        if value is None:
+            continue
+        if type(value) is int and 1 <= value <= 65535:
+            ports[engine] = value
+        else:
+            log.warning("tts_endpoints.json: %s_port must be a number from 1 to 65535", engine)
+    return ports
+
+
+PORTS = _load_ports()
 
 
 def _load_settings() -> dict:
@@ -98,39 +110,43 @@ def _load_settings() -> dict:
     return result
 
 
-def _http_request(url, method="GET", body=None, headers=None, timeout=180):
-    """この PC では Python からループバックへの接続が不定期に切れる(WinError 10054)ことがあるので、
-    切断のときだけ最大 2 回やり直す(どの呼び出しも何度送っても結果が同じ)"""
+def _engine_request(engine, path, method="GET", body=None, headers=None, timeout=180):
+    """この PC の音声エンジンを呼ぶ。path はこのファイル内で組み立てた固定のパスだけを渡す。
+    ループバックへの接続が不定期に切れる(WinError 10054)ことがあるので、切断のときだけ最大 2 回やり直す
+    (どの呼び出しも何度送っても結果が同じ)"""
     for attempt in range(3):
         try:
-            return _http_request_once(url, method, body, headers, timeout)
+            return _engine_request_once(engine, path, method, body, headers, timeout)
         except (ConnectionResetError, ConnectionAbortedError):
             if attempt == 2:
                 raise
-            log.info("connection reset, retrying: %s", url)
+            log.info("connection reset, retrying: %s %s", engine, path.partition("?")[0])
 
 
-def _http_request_once(url, method, body, headers, timeout):
-    """urllib は "Connection: close" を付け、Lemonade が返送中に接続を切るため http.client を使う"""
-    parts = urllib.parse.urlsplit(url)
-    conn_cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    conn = conn_cls(parts.hostname, parts.port, timeout=timeout)
-    path = parts.path or "/"
-    if parts.query:
-        path += "?" + parts.query
-    try:
-        conn.request(method, path, body=body, headers=headers or {})
-        res = conn.getresponse()
-        return res.status, res.read()
-    finally:
-        conn.close()
+def _engine_request_once(engine, path, method, body, headers, timeout):
+    """urllib は "Connection: close" を付け、Lemonade が返送中に接続を切るため http.client を使う。
+    http.client はリダイレクトを追わないので、別のホストへ飛ばされることもない"""
+    last_error = None
+    for host in LOOPBACK_HOSTS:
+        conn = http.client.HTTPConnection(host, PORTS[engine], timeout=timeout)
+        try:
+            try:
+                conn.connect()
+            except OSError as e:  # IPv4 / IPv6 の片方だけで待ち受けていることがある
+                last_error = last_error or e
+                continue
+            conn.request(method, path, body=body, headers=headers or {})
+            res = conn.getresponse()
+            return res.status, res.read()
+        finally:
+            conn.close()
+    raise last_error
 
 
 def _call_lemonade(cfg, text, voice) -> bytes:
-    url = cfg["base_url"].rstrip("/") + "/api/v1/audio/speech"
     payload = json.dumps({"model": cfg["model"], "input": text, "voice": voice}, ensure_ascii=False).encode("utf-8")
-    status, data = _http_request(url, "POST", payload, {"Content-Type": "application/json; charset=utf-8",
-                                                        "Content-Length": str(len(payload))})
+    status, data = _engine_request("lemonade", "/api/v1/audio/speech", "POST", payload,
+                                   {"Content-Type": "application/json; charset=utf-8", "Content-Length": str(len(payload))})
     if status != 200:
         log.warning("Lemonade speech failed: HTTP %s %s", status, data.decode("utf-8", "replace")[:300])
         raise RuntimeError(f"HTTP {status}")
@@ -140,14 +156,13 @@ def _call_lemonade(cfg, text, voice) -> bytes:
 
 
 def _call_voicevox(cfg, text, speaker) -> bytes:
-    base = cfg["base_url"].rstrip("/")
     q = urllib.parse.urlencode({"text": text, "speaker": speaker})
-    status, query = _http_request(base + "/audio_query?" + q, "POST", b"", {"Content-Length": "0"}, timeout=60)
+    status, query = _engine_request("voicevox", "/audio_query?" + q, "POST", b"", {"Content-Length": "0"}, timeout=60)
     if status != 200:
         log.warning("VOICEVOX audio_query failed: HTTP %s %s", status, query.decode("utf-8", "replace")[:300])
         raise RuntimeError(f"HTTP {status}")
-    status, wav = _http_request(base + "/synthesis?" + urllib.parse.urlencode({"speaker": speaker}), "POST", query,
-                                {"Content-Type": "application/json", "Content-Length": str(len(query))})
+    status, wav = _engine_request("voicevox", "/synthesis?" + urllib.parse.urlencode({"speaker": speaker}), "POST", query,
+                                  {"Content-Type": "application/json", "Content-Length": str(len(query))})
     if status != 200:
         log.warning("VOICEVOX synthesis failed: HTTP %s %s", status, wav.decode("utf-8", "replace")[:300])
         raise RuntimeError(f"HTTP {status}")
@@ -160,10 +175,16 @@ def _err(code, status=400, **params):
     return web.json_response(_error_body(code, **params), status=status)
 
 
+def _settings_response(settings):
+    """設定に、表示用の接続先(読み取り専用)を足して返す"""
+    return web.json_response({"settings": settings, "endpoints": {e: f"http://{LOOPBACK_HOSTS[0]}:{PORTS[e]}" for e in ENGINES}})
+
+
 async def tts_settings_get(request):
-    return web.json_response({"settings": _load_settings()})
+    return _settings_response(_load_settings())
 
 
+@local_only
 async def tts_settings_post(request):
     try:
         body = await request.json()
@@ -188,27 +209,19 @@ async def tts_settings_post(request):
             if not value or len(value) > MAX_SETTING_LEN:
                 return _err("bad_value", name=name, key=key)
             cleaned[key] = value
-        err = _base_url_error(cleaned["base_url"])
-        if err:
-            return _err(err)
-        cleaned["base_url"] = cleaned["base_url"].rstrip("/")
         if name == "voicevox" and not cleaned["speaker"].isdigit():
             return _err("bad_speaker")
         current[name] = cleaned
     _settings_path().write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
-    return web.json_response({"settings": current})
+    return _settings_response(current)
 
 
+@local_only
 async def tts_health(request):
-    settings = _load_settings()
-    engine = settings["engine"]
-    cfg = settings[engine]
-    err = _base_url_error(cfg["base_url"])
-    if err:
-        return web.json_response({"ok": False, **_error_body(err)})
-    url = cfg["base_url"].rstrip("/") + ("/version" if engine == "voicevox" else "/api/v1/health")
+    engine = _load_settings()["engine"]
+    path = "/version" if engine == "voicevox" else "/api/v1/health"
     try:
-        status, _ = await asyncio.to_thread(_http_request, url, "GET", None, None, 5)
+        status, _ = await asyncio.to_thread(_engine_request, engine, path, timeout=5)
         if status != 200:
             raise RuntimeError(f"HTTP {status}")
     except Exception:  # noqa: BLE001
@@ -217,13 +230,10 @@ async def tts_health(request):
     return web.json_response({"ok": True, "engine": engine, "status": f"HTTP {status}"})
 
 
+@local_only
 async def tts_speakers(request):
-    cfg = _load_settings()["voicevox"]
-    err = _base_url_error(cfg["base_url"])
-    if err:
-        return _err(err)
     try:
-        status, data = await asyncio.to_thread(_http_request, cfg["base_url"].rstrip("/") + "/speakers", "GET", None, None, 10)
+        status, data = await asyncio.to_thread(_engine_request, "voicevox", "/speakers", timeout=10)
         if status != 200:
             raise RuntimeError(f"HTTP {status}")
         speakers = [{"id": str(st["id"]), "name": f"{sp['name']} ({st['name']})"}
@@ -247,9 +257,6 @@ async def tts_generate(request, asset_item):
     settings = _load_settings()
     engine = settings["engine"]
     cfg = settings[engine]
-    err = _base_url_error(cfg["base_url"])
-    if err:
-        return _err(err)
     if engine == "voicevox":
         voice = str(body.get("voice") or cfg["speaker"]).strip() or cfg["speaker"]
         if not voice.isdigit():
@@ -282,6 +289,7 @@ def setup_tts_routes(r, asset_item):
     r.add_get("/vps/api/tts/health", tts_health)
     r.add_get("/vps/api/tts/speakers", tts_speakers)
 
+    @local_only
     async def generate(request):
         return await tts_generate(request, asset_item)
 

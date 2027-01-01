@@ -3,6 +3,8 @@ __pycache__/
 data/
 assets/*/*
 !assets/*/.gitkeep
+# 音声エンジンのポート設定(利用者が手で置く)
+tts_endpoints.json
 # 開発メモ(リポジトリ対象外)
 DEVLOG.md
 ROADMAP.md

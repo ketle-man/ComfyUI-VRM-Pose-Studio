@@ -221,10 +221,10 @@ export function buildAudioPanel(root, studio) {
 // ================================================================ S: 音声 API
 export function buildAudioSettings(root, studio) {
     const engine = el("select.vps-select", {}, el("option", { value: "lemonade" }, "Lemonade (Kokoro)"), el("option", { value: "voicevox" }, "VOICEVOX"));
-    const lmUrl = el("input.vps-input", { placeholder: "http://127.0.0.1:13305" });
+    const lmUrl = el("div.vps-hint");
     const lmModel = el("input.vps-input", { placeholder: "kokoro-v1" });
     const lmVoice = el("select.vps-select");
-    const vvUrl = el("input.vps-input", { placeholder: "http://127.0.0.1:50021" });
+    const vvUrl = el("div.vps-hint");
     const vvSpeaker = el("select.vps-select");
     const status = el("div.vps-hint.vps-pre");
 
@@ -240,10 +240,10 @@ export function buildAudioSettings(root, studio) {
     };
 
     const lmBox = el("div.vps-audio-engine",
-        field("Base URL", lmUrl), field("Model", lmModel), field(t("ttsDefaultVoice"), lmVoice));
+        field(t("ttsEndpoint"), lmUrl), field("Model", lmModel), field(t("ttsDefaultVoice"), lmVoice));
     const vvBox = el("div.vps-audio-engine",
-        field("Base URL", vvUrl), field(t("ttsDefaultVoice"), vvSpeaker),
-        el("div.vps-btn-row", el("button.vps-btn.small", { onclick: () => reloadSpeakers() }, `↻ ${t("ttsSpeakers")}`)));
+        field(t("ttsEndpoint"), vvUrl), field(t("ttsDefaultVoice"), vvSpeaker),
+        el("div.vps-btn-row", el("button.vps-btn.small", { onclick: () => loadSpeakers() }, `↻ ${t("ttsSpeakers")}`)));
     const showEngine = () => { lmBox.hidden = engine.value !== "lemonade"; vvBox.hidden = engine.value !== "voicevox"; };
     engine.onchange = showEngine;
 
@@ -259,30 +259,31 @@ export function buildAudioSettings(root, studio) {
         ),
     );
 
-    const fill = s => {
+    // 接続先は表示だけ。画面から変えられるとサーバーに任意の宛先へ通信させられるため(py/tts.py)
+    const fill = ({ settings: s, endpoints }) => {
         engine.value = s.engine;
-        lmUrl.value = s.lemonade.base_url; lmModel.value = s.lemonade.model; setVoices(s.lemonade.voice);
-        vvUrl.value = s.voicevox.base_url;
+        lmUrl.textContent = endpoints.lemonade; lmModel.value = s.lemonade.model; setVoices(s.lemonade.voice);
+        vvUrl.textContent = endpoints.voicevox;
         if (!vvSpeaker.options.length || ![...vvSpeaker.options].some(o => o.value === s.voicevox.speaker)) setSpeakers([], s.voicevox.speaker);
         vvSpeaker.value = s.voicevox.speaker;
         showEngine();
     };
     const body = () => ({
         engine: engine.value,
-        lemonade: { base_url: lmUrl.value, model: lmModel.value, voice: lmVoice.value },
-        voicevox: { base_url: vvUrl.value, speaker: vvSpeaker.value || "3" },
+        lemonade: { model: lmModel.value, voice: lmVoice.value },
+        voicevox: { speaker: vvSpeaker.value || "3" },
     });
 
     async function load() {
         try {
-            const { settings } = await api.get("/vps/api/tts/settings");
-            fill(settings);
+            const res = await api.get("/vps/api/tts/settings");
+            fill(res);
             status.textContent = "";
-            if (settings.engine === "voicevox") loadSpeakers(true);
+            if (res.settings.engine === "voicevox") loadSpeakers(true);
         } catch (e) { status.textContent = ttsErrorText(e); }
     }
     async function save() {
-        try { fill((await api.post("/vps/api/tts/settings", body())).settings); status.textContent = t("saved"); }
+        try { fill(await api.post("/vps/api/tts/settings", body())); status.textContent = t("saved"); }
         catch (e) { status.textContent = `✕ ${ttsErrorText(e)}`; }
     }
     async function loadSpeakers(quiet = false) {
@@ -291,12 +292,6 @@ export function buildAudioSettings(root, studio) {
             setSpeakers(speakers, vvSpeaker.value);
             if (!quiet) status.textContent = t("ttsSpeakersLoaded", { n: speakers.length });
         } catch (e) { if (!quiet) status.textContent = `✕ ${ttsErrorText(e)}`; }
-    }
-    // 接続先を変えた直後でも取れるよう、先に VOICEVOX の設定だけ保存してから取得する
-    async function reloadSpeakers() {
-        try { await api.post("/vps/api/tts/settings", { voicevox: body().voicevox }); }
-        catch (e) { status.textContent = `✕ ${ttsErrorText(e)}`; return; }
-        loadSpeakers();
     }
     async function test() {
         status.textContent = t("ttsTesting");
