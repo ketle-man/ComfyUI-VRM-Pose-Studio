@@ -76,7 +76,7 @@
           "name": "MODEL",
           "type": "MODEL",
           "links": [
-            3
+            11
           ],
           "slot_index": 0
         },
@@ -140,7 +140,7 @@
     },
     {
       "id": 4,
-      "type": "BV Regional Prompt",
+      "type": "VPS_RegionalPrompt",
       "pos": [
         380,
         0
@@ -156,21 +156,29 @@
       "outputs": [
         {
           "name": "regional",
-          "type": "BV_REGIONAL",
+          "type": "VPS_REGIONAL",
           "links": [
             1
-          ],
-          "slot_index": 0
+          ]
         },
         {
-          "name": "lora_bindings",
-          "type": "BV_REGIONAL_LORA_BINDINGS",
-          "links": [],
-          "slot_index": 1
+          "name": "control_image",
+          "type": "IMAGE",
+          "links": []
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": []
         }
       ],
       "properties": {
-        "Node name for S&R": "BV Regional Prompt"
+        "Node name for S&R": "VPS_RegionalPrompt"
       },
       "widgets_values": [
         "{\"schema\":\"bv.regional\",\"version\":2,\"document_id\":\"4b6a968f-8d85-4a46-9a15-b32424e91833\",\"title\":\"Regional Prompt\",\"canvas\":{\"width\":1024,\"height\":1024},\"prompts\":{\"global\":{\"positive_source\":\"\",\"negative_source\":\"\"},\"background\":{\"positive_source\":\"\",\"negative_source\":\"\"}},\"negative_mode\":\"auto\",\"overlap\":{\"mode\":\"joint\"},\"regions\":[]}"
@@ -178,7 +186,7 @@
     },
     {
       "id": 5,
-      "type": "BV Regional Native Conditioning",
+      "type": "VPS_RegionalConditioning",
       "pos": [
         380,
         210
@@ -192,19 +200,14 @@
       "mode": 0,
       "inputs": [
         {
-          "name": "regional",
-          "type": "BV_REGIONAL",
-          "link": 1
-        },
-        {
           "name": "clip",
           "type": "CLIP",
           "link": 2
         },
         {
-          "name": "model",
-          "type": "MODEL",
-          "link": 3
+          "name": "regional",
+          "type": "VPS_REGIONAL",
+          "link": 1
         }
       ],
       "outputs": [
@@ -223,23 +226,14 @@
             5
           ],
           "slot_index": 1
-        },
-        {
-          "name": "patched_model",
-          "type": "MODEL",
-          "links": [
-            11
-          ],
-          "slot_index": 2
         }
       ],
       "properties": {
-        "Node name for S&R": "BV Regional Native Conditioning"
+        "Node name for S&R": "VPS_RegionalConditioning"
       },
       "widgets_values": [
-        1,
-        "blend",
-        0.35
+        0.1,
+        1
       ]
     },
     {
@@ -507,7 +501,7 @@
         "Node name for S&R": "Note"
       },
       "widgets_values": [
-        "VRM Pose Studio sample — Regions (SDXL / Illustrious, BV Node Pack)\n\n生成タブで実行すると、BV Regional Prompt にリージョンタブの設定が入ります。ポーズは ControlNet anytest で書き出しから写します。\n必要: BV Node Pack。\n\nRun it from the Generate tab: BV Regional Prompt receives the Regions tab document. The pose comes from the render via ControlNet anytest. Requires BV Node Pack."
+        "VRM Pose Studio sample — Regions (SDXL / Illustrious)\n\n生成タブで実行すると、Regional Prompt (VPS) にリージョンタブの設定が入ります。ポーズは ControlNet anytest で書き出しから写します。\nリージョンは内蔵ノードだけで動きます。\n\nRun it from the Generate tab: Regional Prompt (VPS) receives the Regions tab document. The pose comes from the render via ControlNet anytest. The regional nodes are built in; no extra node pack is needed."
       ]
     }
   ],
@@ -517,24 +511,16 @@
       4,
       0,
       5,
-      0,
-      "BV_REGIONAL"
+      1,
+      "VPS_REGIONAL"
     ],
     [
       2,
       2,
       1,
       5,
-      1,
+      0,
       "CLIP"
-    ],
-    [
-      3,
-      2,
-      0,
-      5,
-      2,
-      "MODEL"
     ],
     [
       4,
@@ -594,8 +580,8 @@
     ],
     [
       11,
-      5,
       2,
+      0,
       8,
       0,
       "MODEL"

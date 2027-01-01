@@ -3,9 +3,9 @@
 // ・人物・プロップのシルエットを本番カメラから 1 体ずつ撮り(studio.captureObjectMasks)、リージョンにする。
 //   形式は「マスク」(シルエット)と「領域」(外接矩形)を全体で切り替えられ、リージョンごとにも上書きできる
 // ・リージョンはレイヤー(上 = 手前)。重なった所は手前が優先で、「前面を優先」なら奥のリージョンから差し引く
-// ・送信形式は BV Node Pack の bv.regional v2 文書(geometry は rect / raster_mask、priority = レイヤー順)
-// ・生成は内蔵のワークフロー(Anima + BV Regional Anima Conditioning + Anima LLLite、またはチェックポイント + BV Native)か、
-//   生成タブで BV Regional Prompt ノードを含むワークフローに文書を渡す(regionalDocument)
+// ・設定は bv.regional v2 形式の文書にまとめる(geometry は rect / raster_mask、priority = レイヤー順)
+// ・生成は内蔵のワークフロー(Anima またはチェックポイント)か、生成タブで選んだワークフローに渡す(regionalInputs)。
+//   どのノードで条件づけするか(内蔵 / ComfyUI-ppm / Anima Regional Canvas / BV Node Pack)は regional-engines.js
 // ・リージョンとプロンプトはプロジェクト(studio.regional)に、モデル・サンプラー設定はこのブラウザに保存する
 
 import { api } from "../api.js";
@@ -13,11 +13,11 @@ import { t } from "../i18n.js";
 import { el, clear, toast } from "../util.js";
 import { addPropFromAsset } from "./outliner.js";
 import { queuePrompt, waitPrompt, interruptPrompt, viewUrl } from "./comfy-run.js";
+import { ENGINES, ENGINE_NODES, BINDERS, engineOf, missingNodes, addLllite } from "./regional-engines.js";
 
 const LS_KEY = "vps:regional";
 const LS_TAB = "vps:regional-subtab";
 const PALETTE = ["#E45756", "#4C78A8", "#54A24B", "#F58518", "#B279A2", "#72B7B2", "#EECA3B", "#FF9DA6", "#9D755D", "#BAB0AC"];
-const BV_NODES = ["BV Regional Prompt", "BV Regional Anima Conditioning", "BV Regional Anima LLLite", "BV Regional Native Conditioning"];
 const MIN_RECT = 0.01;      // これより小さいドラッグは枠にしない(正規化座標)
 const HANDLE_PX = 7;
 
@@ -26,10 +26,13 @@ const SAMPLER_PRESETS = {
     turbo: { steps: 12, cfg: 1, sampler: "er_sde", scheduler: "simple", lora: "anima\\anima-turbo-lora-v0.2.safetensors", loraStrength: 1 },
 };
 const DEFAULT_GEN = {
+    engine: "vps",              // 条件づけに使うノード(regional-engines.js の ENGINES)
+    baseRatio: 0.1,             // vps: リージョンの中に混ぜる全体プロンプトの割合
+    arcStrength: 0.95,          // arc: region_strength
     backend: "anima",           // anima | checkpoint
     unet: "", clip: "", vae: "", ckpt: "", lora: "", loraStrength: 1,
-    // Anima の条件づけ: native(BV Regional Native Conditioning) | attention(BV Regional Anima Conditioning)。
-    // attention は BV Node Pack 1.4.4 が ComfyUI 0.43 の preferred_attention 引数に未対応で KSampler が落ちるため、既定は native
+    // BV で Anima のときの条件づけ: native(BV Regional Native Conditioning) | attention(BV Regional Anima Conditioning)。
+    // attention は BV Node Pack 1.4.4 が ComfyUI 0.43 以降の preferred_attention 引数に未対応で KSampler が落ちるため、既定は native
     method: "native",
     composition: "blend",       // native のとき: blend | exclusive | hybrid
     lllite: true, lllitePatch: "", lllitePatchStrength: 1, llliteEnd: 1,
@@ -222,7 +225,30 @@ function buildDocument(studio) {
     };
 }
 
-// 生成タブ(BV Regional Prompt ノード)から使う。シーンが変わっていれば撮り直す
+// リージョンを指定の色で塗り分けた画像(白地・縁は 2 値)。ids は手前から順
+function colorSheet(ids, colors) {
+    const W = RT.w, H = RT.h;
+    const c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const ctx = c.getContext("2d");
+    const img = ctx.createImageData(W, H);
+    img.data.fill(255);
+    for (let n = ids.length - 1; n >= 0; n--) {
+        const a = RT.eff.get(ids[n])?.alpha;
+        if (!a) continue;
+        const rgb = [1, 3, 5].map(k => parseInt(colors[n].slice(k, k + 2), 16));
+        for (let i = 0; i < a.length; i++) if (a[i] >= 128) for (let k = 0; k < 3; k++) img.data[i * 4 + k] = rgb[k];
+    }
+    ctx.putImageData(img, 0, 0);
+    return c.toDataURL("image/png");
+}
+
+// 生成タブから使う。リージョンのノード(BINDERS にある class_type)に入れる入力を返す
+export async function regionalInputs(studio, classType) {
+    return BINDERS[classType]({ doc: await regionalDocument(studio), sheet: colorSheet, tooMany: t("rgTooMany") });
+}
+
+// シーンが変わっていれば撮り直してから文書にする
 export async function regionalDocument(studio) {
     if (RT.stale || !RT.w || genSize(studio).w !== RT.w || genSize(studio).h !== RT.h) await captureScene(studio);
     else computeEffective(state(studio));
@@ -230,7 +256,7 @@ export async function regionalDocument(studio) {
 }
 
 // ---------------------------------------------------------------- ワークフロー(API 形式)
-function buildWorkflow(doc, g, seed, refImage) {
+async function buildWorkflow(doc, g, seed, refImage) {
     const p = {};
     let model, clip, vae;
     if (g.backend === "checkpoint") {
@@ -246,29 +272,10 @@ function buildWorkflow(doc, g, seed, refImage) {
         p.lora = { class_type: "LoraLoaderModelOnly", inputs: { model, lora_name: g.lora, strength_model: g.loraStrength } };
         model = ["lora", 0];
     }
-    p.regional = { class_type: "BV Regional Prompt", inputs: { regional_json: JSON.stringify(doc) } };
-    let pos, neg;
-    if (g.backend === "anima" && g.method === "attention") {
-        p.cond = {
-            class_type: "BV Regional Anima Conditioning",
-            inputs: {
-                model, clip, regional: ["regional", 0], base_mode: "disabled", base_strength: 0.2, start_percent: 0, end_percent: g.attnEnd,
-                cross_mask_strength: 1, self_mask_strength: 0, base_ratio: 0.1, cross_inject_every_n_blocks: 1, self_inject_every_n_blocks: 1,
-                regional_lora_mode: "multipass_legacy",
-            },
-        };
-        model = ["cond", 0]; pos = ["cond", 1]; neg = ["cond", 2];
-    } else {
-        p.cond = {
-            class_type: "BV Regional Native Conditioning",
-            inputs: { regional: ["regional", 0], clip, region_strength_multiplier: 1, native_composition: g.composition, hybrid_blend_ratio: 0.35, model },
-        };
-        pos = ["cond", 0]; neg = ["cond", 1]; model = ["cond", 2];
-    }
-    if (g.backend === "anima" && g.lllite && g.lllitePatch) {
-        p.lllite = { class_type: "BV Regional Anima LLLite", inputs: { model, regional: ["regional", 0], model_patch_name: g.lllitePatch, strength: g.lllitePatchStrength, start_percent: 0, end_percent: g.llliteEnd } };
-        model = ["lllite", 0];
-    }
+    const engine = engineOf(g.engine);
+    const out = await engine.build(p, { doc, g, model, clip, sheet: colorSheet, tooMany: t("rgTooMany") });
+    const pos = out.pos, neg = out.neg;
+    model = g.backend === "anima" && g.lllite && g.lllitePatch ? addLllite(p, engine, out, g) : out.model;
     let latent, denoise = 1;
     if (refImage) {
         p.load = { class_type: "LoadImage", inputs: { image: refImage } };
@@ -714,7 +721,21 @@ export function buildRegionalTab(root, studio) {
         if (!gen.vae || !info.vae.includes(gen.vae)) gen.vae = pick(info.vae, /qwen_image_vae/i);
         if (!gen.lllitePatch || !info.patches.includes(gen.lllitePatch)) gen.lllitePatch = pick(info.patches, /lllite-regional/i);
         const isAnima = gen.backend === "anima";
+        const engine = engineOf(gen.engine);
+        const miss = missingNodes(engine, info.nodes);
         modelBox.append(...[
+            el("div.vps-rg-group",
+                field(t("rgEngine"), el("select.vps-select", { onchange: e => { gen.engine = e.target.value; saveGen(); renderModel(); } },
+                    ENGINES.map(e => el("option", { value: e.id, selected: e === engine },
+                        `${e.builtin ? t("rgEngineBuiltin") : e.label}${missingNodes(e, info.nodes).length ? ` — ${t("rgNotInstalled")}` : ""}`)))),
+                el("div.vps-hint", t(`rgEngine_${engine.id}`),
+                    engine.url ? [" ", el("a", { href: engine.url, target: "_blank", rel: "noopener" }, "GitHub ↗")] : null),
+                engine.id === "vps" ? field(t("rgBaseRatio"), num("baseRatio", 0, 0.9, 0.05)) : null,
+                engine.id === "arc" ? field(t("rgStrength"), num("arcStrength", 0, 10, 0.05)) : null,
+                engine.id === "bv" && isAnima ? field(t("rgMethod"), select("method", ["native", "attention"], { after: renderModel })) : null,
+                engine.id !== "bv" ? null : !isAnima || gen.method === "native"
+                    ? field(t("rgComposition"), select("composition", ["blend", "exclusive", "hybrid"])) : field(t("rgAttnEnd"), num("attnEnd", 0, 1, 0.05)),
+                engine.id === "bv" && isAnima ? el("div.vps-hint", t("rgBvMethodHint")) : null),
             field(t("rgPreset"), el("div.vps-btn-row",
                 el("button.vps-btn.small", { onclick: () => applyPreset("anima") }, t("rgPresetAnima")),
                 el("button.vps-btn.small", { onclick: () => applyPreset("turbo") }, t("rgPresetTurbo")))),
@@ -729,16 +750,13 @@ export function buildRegionalTab(root, studio) {
                 field("VAE", select("vae", info.vae)),
             ] : field("Checkpoint", select("ckpt", info.ckpt)),
             field("LoRA", select("lora", info.lora, { empty: t("setNone") }), num("loraStrength", -4, 4, 0.05)),
-            isAnima ? field(t("rgMethod"), select("method", ["native", "attention"], { after: renderModel })) : null,
-            !isAnima || gen.method === "native" ? field(t("rgComposition"), select("composition", ["blend", "exclusive", "hybrid"])) : field(t("rgAttnEnd"), num("attnEnd", 0, 1, 0.05)),
             isAnima ? el("div.vps-rg-group",
                 check("lllite", t("rgLllite"), renderModel),
                 gen.lllite ? [
                     info.patches.length ? field(t("rgLllitePatch"), select("lllitePatch", info.patches)) : el("div.vps-hint.warn", t("rgNoPatch")),
                     field(t("rgStrength"), num("lllitePatchStrength", 0, 2, 0.05)),
                     field(t("rgLlliteEnd"), num("llliteEnd", 0, 1, 0.05)),
-                ] : null,
-                el("div.vps-hint", t("rgLlliteHint"))) : null,
+                ] : null) : null,
             el("h4.vps-settings-h", t("rgSampler")),
             field("Steps", num("steps", 1, 200, 1)),
             field("CFG", num("cfg", 0, 30, 0.1)),
@@ -749,6 +767,15 @@ export function buildRegionalTab(root, studio) {
                 gen.img2img ? field("Denoise", num("denoise", 0.05, 1, 0.05)) : null,
                 el("div.vps-hint", t("rgImg2ImgHint"))),
         ].flat().filter(Boolean));
+        // 選んだエンジンが使えるか
+        if (miss.length) {
+            comfyStatus.textContent = miss.every(n => n.startsWith("VPS_")) ? t("rgNeedRestart") : `${t("rgNeedNodes")} ${engine.label}: ${miss.join(", ")}`;
+            comfyStatus.className = "vps-ip-status error";
+        } else {
+            comfyStatus.textContent = `${engine.builtin ? t("rgEngineBuiltin") : engine.label}: ${t("rgReady")}`;
+            comfyStatus.className = "vps-ip-status ok";
+        }
+        refreshButtons();
     }
     function applyPreset(k) {
         const p = SAMPLER_PRESETS[k];
@@ -763,17 +790,14 @@ export function buildRegionalTab(root, studio) {
     async function loadInfo() {
         const get = async name => (await (await fetch(`/api/object_info/${encodeURIComponent(name)}`)).json())[name];
         try {
-            const bv = await Promise.all(BV_NODES.map(n => get(n).catch(() => null)));
-            const missing = BV_NODES.filter((_, i) => !bv[i]);
+            const nodes = Object.fromEntries(await Promise.all(ENGINE_NODES.map(async n => [n, await get(n).catch(() => null)])));
             const [unet, clip, vae, ckpt, lora, ks] = await Promise.all(["UNETLoader", "CLIPLoader", "VAELoader", "CheckpointLoaderSimple", "LoraLoaderModelOnly", "KSampler"].map(get));
             const combo = (node, key) => node?.input?.required?.[key]?.[0] ?? [];
             info = {
                 unet: combo(unet, "unet_name"), clip: combo(clip, "clip_name"), vae: combo(vae, "vae_name"), ckpt: combo(ckpt, "ckpt_name"),
                 lora: combo(lora, "lora_name"), samplers: combo(ks, "sampler_name"), schedulers: combo(ks, "scheduler"),
-                patches: combo(bv[2], "model_patch_name"), missing,
+                patches: combo(nodes.ModelPatchLoader, "name"), nodes,
             };
-            if (missing.length) { comfyStatus.textContent = `${t("rgNeedBv")}: ${missing.join(", ")}`; comfyStatus.className = "vps-ip-status error"; }
-            else { comfyStatus.textContent = t("rgBvReady"); comfyStatus.className = "vps-ip-status ok"; }
         } catch (e) {
             comfyStatus.textContent = `${t("ipNoComfy")}: ${e.message}`;
             comfyStatus.className = "vps-ip-status error";
@@ -791,7 +815,7 @@ export function buildRegionalTab(root, studio) {
     const stopBtn = el("button.vps-btn.danger", { disabled: true, onclick: async () => { await interruptPrompt(running?.promptId); setStatus(t("ipAborted")); } }, `■ ${t("genStop")}`);
     const results = el("div.vps-gen-results", el("div.vps-empty", t("genNoResults")));
     const refreshButtons = () => {
-        runBtn.disabled = !!running || !info || info.missing.length > 0;
+        runBtn.disabled = !!running || !info || missingNodes(engineOf(gen.engine), info.nodes).length > 0;
         stopBtn.disabled = !running;
         captureBtn.disabled = !!running;
     };
@@ -818,7 +842,7 @@ export function buildRegionalTab(root, studio) {
             if (!doc.regions.length) throw new Error(t("rgNoActive"));
             if (gen.randomSeed) { gen.seed = Math.floor(Math.random() * 2 ** 48); seedIn.value = gen.seed; saveGen(); }
             const refName = gen.img2img ? await uploadRef() : null;
-            const wf = buildWorkflow(doc, gen, gen.seed, refName);
+            const wf = await buildWorkflow(doc, gen, gen.seed, refName);
             running.promptId = await queuePrompt(wf);
             const { files, sec } = await waitPrompt(running.promptId, msg => setStatus(msg), { nodeIds: ["save"] });
             addResults(files, gen.seed);

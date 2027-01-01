@@ -23,7 +23,7 @@ ComfyUI のサーバー上で SPA として動き(`http://<ComfyUI>/vps`)、書�
 | 複数カメラ・カット | カメラを何台でも追加し、それぞれにキーフレーム。カットトラックで切り替え(再生・書き出しはカットに従う)。停止中にカメラを選ぶとその視点で編集 |
 | モニター | 🖥 モニター(M)で、キーやカットに左右されない自由視点に切り替え。全カメラの枠が見え、クリックで選んでギズモで動かせる。本番カメラの映りは右下の小窓に表示(静止画・書き出しは常にカメラから) |
 | 被写界深度 | カメラごとにピント外をぼかす。ピントは距離指定か、人物(頭)・物を選んで追従。強さ・距離もカメラのキーフレームで動かせる。ビューポートでもそのまま表示(マスクはぼかさない) |
-| リージョン | シーンの人物・プロップから、本番カメラで見た**マスク(シルエット)**か**領域(外接矩形)**を作り、リージョンごとにプロンプト・ネガティブ・強さを付けて生成。リージョンはレイヤーで、上ほど手前(ドラッグ・▲▼で並べ替え、奥行き順に自動整列)。重なりは手前を優先して奥から差し引く(オフも可)。空いた所のドラッグで手描きの領域も追加。送信は [BV Node Pack](https://github.com/BlackVortexAI/bv_nodepack) の bv.regional v2 文書で、内蔵ワークフロー(Anima + BV Regional Native/Anima Conditioning + [Anima LLLite Regional](https://huggingface.co/Sen-sou/Anima-LLLite-Regional-Controlnet)、またはチェックポイント)で生成するか、生成タブで BV Regional Prompt ノードを含むワークフローに渡す。スタジオの絵を下絵にした img2img も可 |
+| リージョン | シーンの人物・プロップから、本番カメラで見た**マスク(シルエット)**か**領域(外接矩形)**を作り、リージョンごとにプロンプト・ネガティブ・強さを付けて生成。リージョンはレイヤーで、上ほど手前(ドラッグ・▲▼で並べ替え、奥行き順に自動整列)。重なりは手前を優先して奥から差し引く(オフも可)。空いた所のドラッグで手描きの領域も追加。内蔵ワークフロー(Anima + [Anima LLLite Regional](https://huggingface.co/Sen-sou/Anima-LLLite-Regional-Controlnet)、またはチェックポイント)で生成するか、生成タブで自分のワークフローに渡す。条件づけに使うノードは切り替え可: **内蔵**(既定・追加ノード不要)/ [ComfyUI-ppm](https://github.com/pamparamm/ComfyUI-ppm) の Attention Couple / [Anima Regional Canvas](https://github.com/ukr8b3g-cmyk/Anima_Regional_Canvas) / [BV Node Pack](https://github.com/BlackVortexAI/bv_nodepack)。スタジオの絵を下絵にした img2img も可 |
 | 生成 (ComfyUI) | ComfyUI に保存したワークフロー(UI 形式も可。Workflow Studio の変換を使用)を実行。Load Studio Render / LoadImage / PoseEditor3D ノードへ書き出しを自動で渡し、プロンプト編集・シードのランダム化。結果は背景・画像板として取り込める |
 | 音声・音声作成 | 左パネルの「🎵 音声」で音声ファイルを一覧・試聴・削除し、チェックした 1 件を今の時刻から新しい音声トラックとして追加する(音声トラックは何本でも重ねられ、トラックごとに音量・ミュート。書き出しでは ffmpeg で重ねる)。セリフから音声を作成(Lemonade〈Kokoro〉/ VOICEVOX)して、そのまま音声トラックと口パクに使える。「🔧 API」でエンジンの接続先と既定の声を設定(3D Pose Editor と共通の設定・音声フォルダも読む) |
 | ポーズライブラリ | ビューポート上部の「📚 ポーズライブラリ」で、保存したポーズ(.json / .vroidpose)とモーション(.vrma)をサムネイルで選んで選択中の人物に当てる。フォルダ・名前・種類・お気に入りで絞り込み、右クリックで左右反転して適用・メモ・名前の変更・削除・サムネイルの作り直し。3D Pose Editor の poses/(サムネイル・メモ・お気に入りも)を読める |
@@ -69,9 +69,9 @@ ComfyUI のサーバー上で SPA として動き(`http://<ComfyUI>/vps`)、書�
 | 機能 | ノード / ソフト | モデル(置き場所) |
 |---|---|---|
 | 画像・動画 → ポーズ | ComfyUI ネイティブの SAM 3D Body ノード | `sam_3d_body_dinov3_bf16.safetensors` → `models/detection/`([Comfy-Org/sam-3d-body](https://huggingface.co/Comfy-Org/sam-3d-body)、元は [facebook/sam-3d-body-dinov3](https://huggingface.co/facebook/sam-3d-body-dinov3)) |
-| リージョン | [BV Node Pack](https://github.com/BlackVortexAI/bv_nodepack)(1.4.4 で確認。ComfyUI 0.43 では Anima の attention 方式が動かないため、既定は native 方式) | 下の Anima / SDXL のいずれか |
+| リージョン | 不要(内蔵ノード)。任意: [ComfyUI-ppm](https://github.com/pamparamm/ComfyUI-ppm)(1.1.28 で確認)、[Anima Regional Canvas](https://github.com/ukr8b3g-cmyk/Anima_Regional_Canvas)(2.0.7、5 リージョンまで)、[BV Node Pack](https://github.com/BlackVortexAI/bv_nodepack)(1.4.4。2026 年 9 月から更新なし。Anima の attention 方式は ComfyUI 0.43 以降で動かない) | 下の Anima / SDXL のいずれか |
 | Anima で生成(リージョンタブ内蔵・サンプル) | ComfyUI 標準 | [circlestone-labs/Anima](https://huggingface.co/circlestone-labs/Anima) の `anima-base-v1.0` → `models/diffusion_models/`、`qwen_3_06b_base` → `models/text_encoders/`、`qwen_image_vae` → `models/vae/` |
-| Anima LLLite(ポーズ・リージョン) | ComfyUI 標準(`AnimaLLLiteApply`)/ BV Node Pack | `anima-lllite-any-test-like-v2` → `models/model_patches/`([Comfy-Org/Anima-LLLite](https://huggingface.co/Comfy-Org/Anima-LLLite)、元は [kohya-ss/Anima-LLLite](https://huggingface.co/kohya-ss/Anima-LLLite))、`anima-lllite-regional-exp-v3` → `models/model_patches/`([Sen-sou/Anima-LLLite-Regional-Controlnet](https://huggingface.co/Sen-sou/Anima-LLLite-Regional-Controlnet)) |
+| Anima LLLite(ポーズ・リージョン) | ComfyUI 標準(`AnimaLLLiteApply`) | `anima-lllite-any-test-like-v2` → `models/model_patches/`([Comfy-Org/Anima-LLLite](https://huggingface.co/Comfy-Org/Anima-LLLite)、元は [kohya-ss/Anima-LLLite](https://huggingface.co/kohya-ss/Anima-LLLite))、`anima-lllite-regional-exp-v3` → `models/model_patches/`([Sen-sou/Anima-LLLite-Regional-Controlnet](https://huggingface.co/Sen-sou/Anima-LLLite-Regional-Controlnet)) |
 | SDXL で生成(サンプル) | ComfyUI 標準 | Illustrious 系のチェックポイント → `models/checkpoints/`、`CN-anytest4_illustrious2_A` → `models/controlnet/`([2vXpSwA7/iroiro-lora](https://huggingface.co/2vXpSwA7/iroiro-lora/tree/main/test_controlnet2)) |
 | セリフから音声を作成 | [VOICEVOX](https://voicevox.hiroshiba.jp/) か [Lemonade](https://lemonade-server.ai/)(Kokoro)をこの PC で起動 | — |
 | 3D Pose Editor との共有 | [comfyui-vrm-pose-editor](https://github.com/ketle-man/comfyui-vrm-pose-editor)(任意) | — |
@@ -108,10 +108,11 @@ VRM Pose Studio には独自のログイン機能がなく、ComfyUI にも認�
 | `vps_anima_lllite_pose.json` | Anima + LLLite any-test。書き出しのポーズ・構図を写して生成 | Anima、anima-lllite-any-test-like-v2 |
 | `vps_anima_i2i.json` | Anima の i2i(denoise 0.65)。書き出しの色・配置を残す | Anima |
 | `vps_sdxl_controlnet_pose.json` | SDXL(Illustrious)+ ControlNet anytest でポーズを写す | Illustrious 系チェックポイント、CN-anytest4_illustrious2 |
-| `vps_regional_anima.json` | リージョン: BV Regional Prompt + Native Conditioning + LLLite regional、ポーズは LLLite any-test | BV Node Pack、Anima、anima-lllite-regional-exp-v3 / any-test-like-v2 |
-| `vps_regional_sdxl.json` | リージョン: BV Regional Prompt + Native Conditioning、ポーズは ControlNet anytest | BV Node Pack、Illustrious 系、CN-anytest4_illustrious2 |
+| `vps_regional_anima.json` | リージョン: Regional Prompt (VPS) + Regional Conditioning (VPS) + LLLite regional、ポーズは LLLite any-test | Anima、anima-lllite-regional-exp-v3 / any-test-like-v2 |
+| `vps_regional_sdxl.json` | リージョン: Regional Prompt (VPS) + Regional Conditioning (VPS)、ポーズは ControlNet anytest | Illustrious 系、CN-anytest4_illustrious2 |
+| `vps_regional_anima_bv.json` / `vps_regional_sdxl_bv.json` | 上の 2 つの BV Node Pack 版 | 上記 + BV Node Pack |
 
-リージョンのサンプルは、生成タブから実行すると BV Regional Prompt にリージョンタブの設定(人物ごとのマスクとプロンプト)が入ります。いずれも VAEEncode は書き出しと同じサイズの latent を作るためだけに使っています(denoise 1.0)。
+リージョンのサンプルは、生成タブから実行するとリージョンのノードにリージョンタブの設定(人物ごとのマスクとプロンプト)が入ります。対象は Regional Prompt (VPS) / BV Regional Prompt / Anima Regional Canvas です。Attention Couple など他のノードには、Regional Select (VPS) で 1 リージョンずつマスクとプロンプトを取り出してつなぎます(0 = 背景、1 = いちばん手前)。いずれも VAEEncode は書き出しと同じサイズの latent を作るためだけに使っています(denoise 1.0)。
 
 ## フォルダ構成
 
@@ -154,7 +155,8 @@ W/E/R 移動・回転・拡縮 / Q ローカル⇔ワールド / K キー / Spac
 - [@pixiv/three-vrm](https://github.com/pixiv/three-vrm)(2.1.0、MIT)— VRM と VRMA の読込。FBX(Mixamo)のリターゲットは three-vrm の `loadMixamoAnimation` の例を元にしています
 - [fflate](https://github.com/101arrowz/fflate)(MIT)— FBXLoader が使う圧縮展開
 - [SAM 3D Body](https://huggingface.co/facebook/sam-3d-body-dinov3)(Meta)— 画像・動画からのポーズ推定。コードと重みは同梱せず、ComfyUI の HTTP API 経由で呼び出すだけです
-- [BV Node Pack](https://github.com/BlackVortexAI/bv_nodepack)(BlackVortexAI)— リージョンの `bv.regional` 文書と条件づけノード
+- [BV Node Pack](https://github.com/BlackVortexAI/bv_nodepack)(BlackVortexAI)— リージョンの文書形式 `bv.regional` と、任意で使うリージョンのノード
+- [ComfyUI-ppm](https://github.com/pamparamm/ComfyUI-ppm)(pamparamm)・[Anima Regional Canvas](https://github.com/ukr8b3g-cmyk/Anima_Regional_Canvas)— 任意で使うリージョンのノード
 - [Anima](https://huggingface.co/circlestone-labs/Anima)(CircleStone Labs)、[Anima-LLLite](https://huggingface.co/kohya-ss/Anima-LLLite)(kohya-ss)、[Anima LLLite Regional ControlNet](https://huggingface.co/Sen-sou/Anima-LLLite-Regional-Controlnet)(Sen-sou)、[CN-anytest](https://huggingface.co/2vXpSwA7/iroiro-lora)(2vXpSwA7)— サンプルとリージョン生成で使うモデル
 - [VOICEVOX](https://voicevox.hiroshiba.jp/)、[Lemonade](https://lemonade-server.ai/)(Kokoro)— セリフからの音声作成
 - スクリーンショットのモデルは [VRoid](https://vroid.com/) の AvatarSample(pixiv)です(同梱していません)

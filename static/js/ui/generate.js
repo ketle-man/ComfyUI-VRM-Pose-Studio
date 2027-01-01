@@ -6,7 +6,7 @@
 // ・LoadImage ノードは「そのまま / 書き出し画像 / マスク」を選べる(input/vrm_pose_studio/<名前>/ を直接参照)
 // ・3D Pose Editor の PoseEditor3D ノードは image_data(base64)に書き出しの画像を入れる(既存のワークフローをそのまま使える)
 // ・テキスト入力(プロンプト等)はここで書き換えられ、シードは毎回ランダムにできる
-// ・BV Node Pack の BV Regional Prompt ノードには、リージョンタブの設定(bv.regional 文書)を入れられる
+// ・リージョンのノード(Regional Prompt (VPS) / BV Regional Prompt / Anima Regional Canvas)には、リージョンタブの設定を入れられる
 // ・結果(画像・動画)は背景・プロップとしてスタジオに取り込める
 
 import { api, blobToDataURL } from "../api.js";
@@ -16,7 +16,8 @@ import { comfyWorkflow } from "../lib/comfyui-workflow.js";
 import { exportRender } from "../engine/exporter.js";
 import { addPropFromAsset } from "./outliner.js";
 import { queuePrompt, waitPrompt, interruptPrompt, viewUrl } from "./comfy-run.js";
-import { regionalDocument } from "./regional.js";
+import { regionalInputs } from "./regional.js";
+import { BINDERS } from "./regional-engines.js";
 
 const LS_KEY = "vps:generate";
 const RENDER_DIR = "vrm_pose_studio";
@@ -110,7 +111,7 @@ export function buildGenerateTab(root, studio) {
             if (n.class_type === "VPS_LoadRender") {
                 binds[id] = "render";
                 bindBox.append(el("div.vps-gen-bind", el("span.vps-gen-node", title), el("span.vps-hint", `← ${t("genAuto")}`)));
-            } else if (n.class_type === "BV Regional Prompt") {
+            } else if (BINDERS[n.class_type]) {
                 binds[id] = saved[id] ?? "regional";
                 const sel = el("select.vps-select.small", {
                     onchange: () => { binds[id] = sel.value; (prefs.binds ??= {})[wfName] = { ...binds }; savePrefs(prefs); },
@@ -127,7 +128,7 @@ export function buildGenerateTab(root, studio) {
                 bindBox.append(el("div.vps-gen-bind", el("span.vps-gen-node", title), sel));
             }
             for (const [k, v] of Object.entries(n.inputs ?? {})) {
-                if (typeof v !== "string" || !TEXT_KEYS.test(k) || IMAGE_LOADERS.includes(n.class_type) || n.class_type === "BV Regional Prompt") continue;
+                if (typeof v !== "string" || !TEXT_KEYS.test(k) || IMAGE_LOADERS.includes(n.class_type) || BINDERS[n.class_type]) continue;
                 const key = `${id}.${k}`;
                 texts[key] = v;
                 const ta = el("textarea.vps-input.vps-textarea", { rows: 3, oninput: () => (texts[key] = ta.value) });
@@ -159,7 +160,7 @@ export function buildGenerateTab(root, studio) {
         for (const [id, mode] of Object.entries(binds)) {
             const n = p[id];
             if (mode === "keep") continue;
-            if (mode === "regional") { n.inputs.regional_json = JSON.stringify(await regionalDocument(studio)); continue; }
+            if (mode === "regional") { Object.assign(n.inputs, await regionalInputs(studio, n.class_type)); continue; }
             if (!renderName) throw new Error(t("genNeedRender"));
             const file = `${mode === "mask" ? "mask" : "frame"}_00000.png`;
             if (mode === "render") n.inputs.render = renderName;

@@ -1,6 +1,6 @@
 {
-  "last_node_id": 14,
-  "last_link_id": 17,
+  "last_node_id": 15,
+  "last_link_id": 18,
   "nodes": [
     {
       "id": 1,
@@ -76,7 +76,7 @@
           "name": "MODEL",
           "type": "MODEL",
           "links": [
-            3
+            4
           ],
           "slot_index": 0
         }
@@ -158,7 +158,7 @@
     },
     {
       "id": 5,
-      "type": "BV Regional Prompt",
+      "type": "VPS_RegionalPrompt",
       "pos": [
         380,
         0
@@ -174,22 +174,31 @@
       "outputs": [
         {
           "name": "regional",
-          "type": "BV_REGIONAL",
+          "type": "VPS_REGIONAL",
           "links": [
-            1,
-            5
-          ],
-          "slot_index": 0
+            1
+          ]
         },
         {
-          "name": "lora_bindings",
-          "type": "BV_REGIONAL_LORA_BINDINGS",
-          "links": [],
-          "slot_index": 1
+          "name": "control_image",
+          "type": "IMAGE",
+          "links": [
+            5
+          ]
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": []
         }
       ],
       "properties": {
-        "Node name for S&R": "BV Regional Prompt"
+        "Node name for S&R": "VPS_RegionalPrompt"
       },
       "widgets_values": [
         "{\"schema\":\"bv.regional\",\"version\":2,\"document_id\":\"4b6a968f-8d85-4a46-9a15-b32424e91833\",\"title\":\"Regional Prompt\",\"canvas\":{\"width\":1024,\"height\":1024},\"prompts\":{\"global\":{\"positive_source\":\"\",\"negative_source\":\"\"},\"background\":{\"positive_source\":\"\",\"negative_source\":\"\"}},\"negative_mode\":\"auto\",\"overlap\":{\"mode\":\"joint\"},\"regions\":[]}"
@@ -197,7 +206,7 @@
     },
     {
       "id": 6,
-      "type": "BV Regional Native Conditioning",
+      "type": "VPS_RegionalConditioning",
       "pos": [
         380,
         210
@@ -211,19 +220,14 @@
       "mode": 0,
       "inputs": [
         {
-          "name": "regional",
-          "type": "BV_REGIONAL",
-          "link": 1
-        },
-        {
           "name": "clip",
           "type": "CLIP",
           "link": 2
         },
         {
-          "name": "model",
-          "type": "MODEL",
-          "link": 3
+          "name": "regional",
+          "type": "VPS_REGIONAL",
+          "link": 1
         }
       ],
       "outputs": [
@@ -242,31 +246,22 @@
             13
           ],
           "slot_index": 1
-        },
-        {
-          "name": "patched_model",
-          "type": "MODEL",
-          "links": [
-            4
-          ],
-          "slot_index": 2
         }
       ],
       "properties": {
-        "Node name for S&R": "BV Regional Native Conditioning"
+        "Node name for S&R": "VPS_RegionalConditioning"
       },
       "widgets_values": [
-        1,
-        "blend",
-        0.35
+        0.1,
+        1
       ]
     },
     {
       "id": 7,
-      "type": "BV Regional Anima LLLite",
+      "type": "AnimaLLLiteApply",
       "pos": [
         380,
-        410
+        490
       ],
       "size": [
         340,
@@ -282,38 +277,30 @@
           "link": 4
         },
         {
-          "name": "regional",
-          "type": "BV_REGIONAL",
+          "name": "model_patch",
+          "type": "MODEL_PATCH",
+          "link": 18
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
           "link": 5
         }
       ],
       "outputs": [
         {
-          "name": "patched_model",
+          "name": "MODEL",
           "type": "MODEL",
           "links": [
             6
           ],
           "slot_index": 0
-        },
-        {
-          "name": "control_image",
-          "type": "IMAGE",
-          "links": [],
-          "slot_index": 1
-        },
-        {
-          "name": "legend_json",
-          "type": "STRING",
-          "links": [],
-          "slot_index": 2
         }
       ],
       "properties": {
-        "Node name for S&R": "BV Regional Anima LLLite"
+        "Node name for S&R": "AnimaLLLiteApply"
       },
       "widgets_values": [
-        "anima-lllite-regional-exp-v3.safetensors",
         1,
         0,
         1
@@ -598,7 +585,39 @@
         "Node name for S&R": "Note"
       },
       "widgets_values": [
-        "VRM Pose Studio sample — Regions (Anima, BV Node Pack)\n\n生成タブで実行すると、BV Regional Prompt にリージョンタブの設定(人物ごとのマスクとプロンプト)が入ります。\nポーズは書き出しを LLLite any-test で写します(不要なら AnimaLLLiteApply をバイパス)。\n必要: BV Node Pack。\n\nRun it from the Generate tab: BV Regional Prompt receives the Regions tab document (per-object masks & prompts). The pose comes from the render via LLLite any-test (bypass AnimaLLLiteApply if not needed). Requires BV Node Pack."
+        "VRM Pose Studio sample — Regions (Anima)\n\n生成タブで実行すると、Regional Prompt (VPS) にリージョンタブの設定(人物ごとのマスクとプロンプト)が入ります。\nポーズは書き出しを LLLite any-test で写します(不要なら AnimaLLLiteApply をバイパス)。\nリージョンは内蔵ノードだけで動きます。\n\nRun it from the Generate tab: Regional Prompt (VPS) receives the Regions tab document (per-object masks & prompts). The pose comes from the render via LLLite any-test (bypass AnimaLLLiteApply if not needed). The regional nodes are built in; no extra node pack is needed."
+      ]
+    },
+    {
+      "id": 15,
+      "type": "ModelPatchLoader",
+      "pos": [
+        380,
+        390
+      ],
+      "size": [
+        320,
+        60
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL_PATCH",
+          "type": "MODEL_PATCH",
+          "links": [
+            18
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelPatchLoader"
+      },
+      "widgets_values": [
+        "anima-lllite-regional-exp-v3.safetensors"
       ]
     }
   ],
@@ -608,29 +627,21 @@
       5,
       0,
       6,
-      0,
-      "BV_REGIONAL"
+      1,
+      "VPS_REGIONAL"
     ],
     [
       2,
       3,
       0,
       6,
-      1,
+      0,
       "CLIP"
     ],
     [
-      3,
-      2,
-      0,
-      6,
-      2,
-      "MODEL"
-    ],
-    [
       4,
-      6,
       2,
+      0,
       7,
       0,
       "MODEL"
@@ -638,10 +649,10 @@
     [
       5,
       5,
-      0,
-      7,
       1,
-      "BV_REGIONAL"
+      7,
+      2,
+      "IMAGE"
     ],
     [
       6,
@@ -738,6 +749,14 @@
       13,
       0,
       "IMAGE"
+    ],
+    [
+      18,
+      15,
+      0,
+      7,
+      1,
+      "MODEL_PATCH"
     ]
   ],
   "groups": [],
